@@ -46,6 +46,12 @@ theme_bericht <- function() {
 }
 ```
 
+```{r Bonferoni Korrektur berechnen}
+# Bonferroni-korrigiertes Signifikanzniveau für die 4 Haupthypothesen (H1-H4):
+alpha_bonf <- 0.05 / 4  # 0.0125
+```
+
+
 ```{r daten_einlesen}
 # Rohdaten laden und Demografie-Spalten zuordnen
 data_raw <- read.csv2(pfad_daten, fileEncoding = "latin1", stringsAsFactors = FALSE)
@@ -54,6 +60,7 @@ col_geschlecht     <- colnames(data_raw)[grep("Geschlecht", colnames(data_raw))]
 col_haendigkeit    <- colnames(data_raw)[grep("Händigkeit|HÃ¤ndigkeit", colnames(data_raw))][1]
 col_bildung        <- colnames(data_raw)[grep("Bildung", colnames(data_raw))][1]
 col_beschaeftigung <- colnames(data_raw)[grep("Beschäft|BeschÃ¤ft", colnames(data_raw))][1]
+col_musikinstrument <- colnames(data_raw)[grep("Musik", colnames(data_raw))][1]
 
 # Relevante Spalten in numerisches Format umwandeln
 num_cols <- c(
@@ -71,6 +78,10 @@ data <- data_raw %>%
     Musik_Gruppe = ifelse(!is.na(Musik_Jahre) & Musik_Jahre > 0, "Musiker", "Nicht-Musiker")
   )
 
+# Berechnungen des SPF Gesamtscore im gemeinsamen Dokument vom Seminar ist nicht einheitlich, daher wird das hier manuell und einheitlich widerholt
+data <- data %>%
+  mutate(SPF_ges = SPF_EC + SPF_F + SPF_PT) 
+
 # Teilstichproben für die Musikanalyse erstellen
 data_musiker      <- data %>% filter(!is.na(Musik_Jahre), Musik_Jahre > 0)
 data_musik_ohne_a <- data %>% filter(is.na(Musik_Jahre) | Musik_Jahre < 40)
@@ -84,10 +95,10 @@ vars_deskriptiv <- c(
   "Alter"      = "Alter (Jahre)",
   "tactile.li" = "Taktile Fehler links",
   "tactile.re" = "Taktile Fehler rechts",
-  "SPF_EC"     = "SPF Empathische Besorgnis (EC)",
-  "SPF_F"      = "SPF Phantasie (FS)",
-  "SPF_PT"     = "SPF Perspektivenübernahme (PT)",
-  "SPF_PD"     = "SPF Persönliches Leid (PD)",
+  "SPF_EC"     = "SPF Empathische Besorgnis",
+  "SPF_F"      = "SPF Phantasie",
+  "SPF_PT"     = "SPF Perspektivenübernahme",
+  "SPF_PD"     = "SPF Persönliches Leid",
   "SPF_ges"    = "SPF Gesamtwert",
   "ACC._COG"   = "Kognitive ToM (Genauigkeit)",
   "ACC._AFF"   = "Affektive ToM (Genauigkeit)"
@@ -110,10 +121,11 @@ tabelle_deskriptiv <- data %>%
 
 print(tabelle_deskriptiv)
 write.csv2(tabelle_deskriptiv, file.path(ordner_tabellen, "Deskriptive_Statistik.csv"), row.names = FALSE)
-write.xlsx(tabelle_deskriptiv, file.path(ordner_tabellen, "Deskriptive_Statistik.xlsx"), overwrite = TRUE)
+#write.xlsx(tabelle_deskriptiv, file.path(ordner_tabellen, "Deskriptive_Statistik.xlsx"), overwrite = TRUE)
 ```
 
 ```{r tabelle_demografie}
+# 1. Metrische Demografie-Variablen: Alter & Musizierdauer (nur Musizierende, n = 23)
 demo_alter <- data %>%
   summarise(
     Merkmal   = "Alter (Jahre)",
@@ -125,14 +137,28 @@ demo_alter <- data %>%
     Max       = as.character(max(Alter, na.rm = TRUE))
   )
 
+demo_musik_jahre <- data_musiker %>%
+  summarise(
+    Merkmal   = "Musizierdauer (Jahre)",
+    Kategorie = "Musizierende (n = 23)",
+    n         = sum(!is.na(Musik_Jahre)),
+    `M / %`   = sprintf("%.2f", mean(Musik_Jahre, na.rm = TRUE)),
+    SD        = sprintf("%.2f", sd(Musik_Jahre, na.rm = TRUE)),
+    Min       = as.character(min(Musik_Jahre, na.rm = TRUE)),
+    Max       = as.character(max(Musik_Jahre, na.rm = TRUE))
+  )
+
+# 2. Hilfsfunktion für alle kategorialen Fragen aus dem Aufnahme-Fragebogen
 berechne_kategorial <- function(df, spalte, merkmal_name, label_vektor) {
   df %>%
     filter(!is.na(.data[[spalte]])) %>%
-    count(.data[[spalte]], name = "n") %>%
+    mutate(Kat_Code = factor(as.character(.data[[spalte]]), levels = names(label_vektor))) %>%
+    count(Kat_Code, name = "n", .drop = FALSE) %>%
+    filter(n > 0) %>%
     mutate(
       Prozent   = sprintf("%.1f%%", (n / sum(n)) * 100),
       Merkmal   = merkmal_name,
-      Kategorie = label_vektor[as.character(.data[[spalte]])],
+      Kategorie = label_vektor[as.character(Kat_Code)],
       `M / %`   = Prozent,
       SD        = "—",
       Min       = "—",
@@ -141,20 +167,53 @@ berechne_kategorial <- function(df, spalte, merkmal_name, label_vektor) {
     select(Merkmal, Kategorie, n, `M / %`, SD, Min, Max)
 }
 
-labels_geschlecht  <- c("1" = "Weiblich", "2" = "Männlich")
-labels_haendigkeit <- c("1" = "Rechtshändig", "2" = "Linkshändig")
-labels_bildung     <- c("1" = "Kategorie 1", "2" = "Kategorie 2", "3" = "Kategorie 3", "4" = "Kategorie 4", "5" = "Kategorie 5")
-labels_beschaeft   <- c("1" = "Kategorie 1", "2" = "Kategorie 2", "3" = "Kategorie 3", "4" = "Kategorie 4")
-
-tabelle_demografie <- bind_rows(
-  demo_alter,
-  berechne_kategorial(data, col_geschlecht, "Geschlecht", labels_geschlecht),
-  berechne_kategorial(data, col_haendigkeit, "Händigkeit", labels_haendigkeit),
-  berechne_kategorial(data, col_bildung, "Bildungsabschluss", labels_bildung),
-  berechne_kategorial(data, col_beschaeftigung, "Beschäftigungsstatus", labels_beschaeft)
+# Exakte Beschriftungen gemäß Aufnahme-Fragebogen
+labels_geschlecht  <- c(
+  "1" = "Weiblich",
+  "2" = "Männlich"
 )
 
+labels_haendigkeit <- c(
+  "1" = "Rechtshändig",
+  "2" = "Linkshändig"
+)
+
+labels_bildung <- c(
+  "1" = "Kein Schulabschluss",
+  "2" = "Haupt-/Mittelschulabschluss",
+  "3" = "Abitur",
+  "4" = "Bachelor",
+  "5" = "Master/Diplom",
+  "6" = "Sonstiges"
+)
+
+labels_beschaeft <- c(
+  "1" = "Student/in",
+  "2" = "Angestellt",
+  "3" = "Sonstiges"
+)
+
+labels_musikinstrument <- c(
+  "1" = "Ja, Tasteninstrument (Klavier etc.)",
+  "2" = "Ja, Streichinstrument (Violine, Cello, Gitarre etc.)",
+  "3" = "Ja, anderes",
+  "4" = "Nein"
+)
+
+# Gesamttabelle zusammenführen
+tabelle_demografie <- bind_rows(
+  demo_alter,
+  berechne_kategorial(data, col_geschlecht,      "Geschlecht",                   labels_geschlecht),
+  berechne_kategorial(data, col_haendigkeit,     "Händigkeit",                   labels_haendigkeit),
+  berechne_kategorial(data, col_bildung,         "Höchster Bildungsabschluss",   labels_bildung),
+  berechne_kategorial(data, col_beschaeftigung,  "Beschäftigungsverhältnis",     labels_beschaeft),
+  berechne_kategorial(data, col_musikinstrument, "Musikinstrument",              labels_musikinstrument),
+  demo_musik_jahre
+)
+
+print(tabelle_demografie, n = Inf)
 write.csv2(tabelle_demografie, file.path(ordner_tabellen, "Demografische_Statistik.csv"), row.names = FALSE)
+#write.xlsx(tabelle_demografie, file.path(ordner_tabellen, "Demografische_Statistik.xlsx"), overwrite = TRUE)
 ```
 
 
@@ -264,11 +323,12 @@ erstelle_hand_tabelle <- function(mod_cog, mod_aff, label_taktil, var_taktil) {
 tab_links  <- erstelle_hand_tabelle(mod_cog_li, mod_aff_li, "Taktile Fehler (linke Hand)", "tactile.li")
 tab_rechts <- erstelle_hand_tabelle(mod_cog_re, mod_aff_re, "Taktile Fehler (rechte Hand)", "tactile.re")
 
-write.xlsx(tab_links, file.path(ordner_tabellen, "Tabelle2_Regression_Links.xlsx"), overwrite = TRUE)
-write.xlsx(tab_rechts, file.path(ordner_tabellen, "Tabelle3_Regression_Rechts.xlsx"), overwrite = TRUE)
+#write.xlsx(tab_links, file.path(ordner_tabellen, "Tabelle2_Regression_Links.xlsx"), overwrite = TRUE)
+#write.xlsx(tab_rechts, file.path(ordner_tabellen, "Tabelle3_Regression_Rechts.xlsx"), overwrite = TRUE)
 ```
 
 ```{r plot_regression_balken}
+#nicht in Hausarbeit drin
 extrahier_modell_daten <- function(model, modell_name, pradiktor_taktil) {
   cf <- summary(model)$coefficients
   rows <- c(
@@ -317,16 +377,25 @@ ggsave(file.path(ordner_plots, "Regression_Beta_Vergleich.png"), plot = plot_bet
 ```{r plot_regression_scatter_grid}
 # Streudiagramme für alle vier Kombinationen aus Hand und ToM-Bedingung (Abbildung 2)
 data_long_grid <- data %>%
-  select(Links = tactile.li, Rechts = tactile.re, `Kognitive ToM` = ACC._COG, `Affektive ToM` = ACC._AFF) %>%
-  pivot_longer(cols = c(Links, Rechts), names_to = "Hand", values_to = "Taktil") %>%
+  select(
+    `Linke Hand` = tactile.li,
+    `Rechte Hand` = tactile.re,
+    `Kognitive ToM` = ACC._COG,
+    `Affektive ToM` = ACC._AFF
+  ) %>%
+  pivot_longer(cols = c(`Linke Hand`, `Rechte Hand`), names_to = "Hand", values_to = "Taktil") %>%
   pivot_longer(cols = c(`Kognitive ToM`, `Affektive ToM`), names_to = "ToM", values_to = "Wert") %>%
-  filter(!is.na(Taktil), !is.na(Wert))
+  filter(!is.na(Taktil), !is.na(Wert)) %>%
+  mutate(
+    Hand = factor(Hand, levels = c("Linke Hand", "Rechte Hand")),
+    ToM  = factor(ToM, levels = c("Kognitive ToM", "Affektive ToM"))
+  )
 
 plot_gesamt_grid <- ggplot(data_long_grid, aes(x = Taktil, y = Wert)) +
   geom_point(color = farben$gruen_mittel, size = 1.8, alpha = 0.6) +
   geom_smooth(method = "lm", color = farben$lila_mittel, fill = farben$lila_fill, linewidth = 1, se = TRUE) +
   facet_grid(ToM ~ Hand, scales = "free_y") +
-  labs(x = "Taktile Fehleranzahl", y = "ToM-Genauigkeit (Yoni-Task)") +
+  labs(x = "Taktile Fehlerzahlen", y = "ToM-Genauigkeit (Yoni-Task)") +
   theme_bericht()
 
 print(plot_gesamt_grid)
@@ -369,19 +438,30 @@ tab_musik_phantasie <- tibble(
 write.csv2(tab_musik_phantasie, file.path(ordner_tabellen, "Regression_Musik_Phantasie.csv"), row.names = FALSE)
 
 # Streudiagramm für die bereinigte Teilstichprobe (Abbildung 3)
+# Streudiagramm für die bereinigte Teilstichprobe (Abbildung 3)
+set.seed(42)
 plot_musik_phantasie <- ggplot(data_musik_bereinigt, aes(x = Musik_Jahre, y = SPF_F)) +
-  geom_point(color = farben$gruen_mittel, alpha = 0.7, size = 2) +
   geom_smooth(method = "lm", color = farben$lila_mittel, fill = farben$lila_fill, linewidth = 1) +
-  labs(x = "Musizierdauer in Jahren", y = "SPF Subskala Phantasie (FS)") +
+  geom_point(
+    position = position_jitter(width = 0.25, height = 0),
+    color = farben$gruen_mittel,
+    alpha = 0.75,
+    size = 2.2
+  ) +
+  labs(x = "Musizierdauer in Jahren", y = "SPF Subskala Phantasie") +
   theme_bericht()
 
 print(plot_musik_phantasie)
 ggsave(file.path(ordner_plots, "Musik_Jahre_vs_SPF_Phantasie.png"), plot = plot_musik_phantasie, width = 7, height = 4.5, dpi = 300)
+```
 
+```{r Gruppenvergleich}
 # Gruppenvergleich der taktilen Fehlerwerte (Musizierende vs. Nicht-Musizierende)
 t.test(tactile.li ~ Musik_Gruppe, data = data)
 t.test(tactile.re ~ Musik_Gruppe, data = data)
+
 ```
+
 
 
 # 6. Korrelationsmatrizen & Heatmaps
@@ -390,13 +470,13 @@ t.test(tactile.re ~ Musik_Gruppe, data = data)
 # Variablen für die Gesamtkorrelation auswählen
 data_corr_all <- data %>%
   select(
-    `Taktil Links`                   = tactile.li,
-    `Taktil Rechts`                  = tactile.re,
-    `SPF Empathische Sorge (EC)`     = SPF_EC,
-    `SPF Phantasie (FS)`             = SPF_F,
-    `SPF Perspektivenübernahme (PT)` = SPF_PT,
-    `SPF Persönliches Leid (PD)`     = SPF_PD,
-    `SPF Gesamtscore`                = SPF_ges,
+    `Taktile Fehler links`           = tactile.li,
+    `Taktile Fehler rechts`          = tactile.re,
+    `SPF Empathische Besorgnis`      = SPF_EC,
+    `SPF Phantasie`                  = SPF_F,
+    `SPF Perspektivenübernahme`      = SPF_PT,
+    `SPF Persönliches Leid`          = SPF_PD,
+    `SPF-Empathiscore`                 = SPF_ges,
     `Yoni Kognitive ToM`             = ACC._COG,
     `Yoni Affektive ToM`             = ACC._AFF
   )
@@ -407,7 +487,7 @@ corr_obj <- corr.test(data_corr_all, method = "pearson", use = "pairwise", adjus
 r_mat <- corr_obj$r
 p_mat <- corr_obj$p
 
-# Unteres linkes Dreieck (durch umgedrehte y-Achse entspricht dies upper.tri) inklusive Diagonale behalten
+# Unteres linkes Dreieck 
 keep_mat <- upper.tri(r_mat, diag = TRUE)
 
 melted_gesamt <- melt(r_mat, value.name = "r") %>%
@@ -451,27 +531,25 @@ plot_gesamt_heatmap <- ggplot(melted_gesamt, aes(x = Var1, y = Var2, fill = r_fi
 print(plot_gesamt_heatmap)
 ggsave(file.path(ordner_plots, "Korrelation_Heatmap_Gesamt.png"), plot = plot_gesamt_heatmap, width = 8.5, height = 6.5, dpi = 300)
 ```
-```
-```
 
 
 # 7. Voraussetzungsprüfung & Sensitivitätsanalyse
 
-```{r robustheit_h1}
-# 1. Normalverteilung der Residuen prüfen (Shapiro-Wilk-Test)
+```{r sensitivitätsprüfung_h1}
+# Normalverteilung der Residuen prüfen (Shapiro-Wilk-Test)
 shapiro_h1 <- shapiro.test(residuals(mod_cog_li))
 print(shapiro_h1)
 
-# 2. Einflussreiche Fälle über Cook's Distanz identifizieren
+# Einflussreiche Fälle mit Cook's Distanz 
 cooks_d <- cooks.distance(mod_cog_li)
 cat("Maximale Cook's Distanz:", round(max(cooks_d, na.rm = TRUE), 3), "\n")
 cat("Probanden-Code des Ausreißers:", data$Proanden_Code[which.max(cooks_d)], "\n")
 
-# 3. Ausreißerrobuste Rangkorrelation nach Spearman
+# Ausreißerrobuste Rangkorrelation nach Spearman
 spearman_h1 <- cor.test(data$tactile.li, data$ACC._COG, method = "spearman", exact = FALSE)
 print(spearman_h1)
 
-# 4. Sensitivitäts-Regression ohne den extremen Ausreißer (tactile.li < 50, n = 40)
+# Sensitivitäts-Regression ohne den extremen Ausreißer (tactile.li < 50, n = 40)
 data_ohne_ausreisser_h1 <- data %>%
   filter(tactile.li < 50) %>%
   mutate(across(all_of(c("ACC._COG", "Alter", "tactile.li", "SPF_ges", col_geschlecht)),
